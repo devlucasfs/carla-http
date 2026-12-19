@@ -1,0 +1,17 @@
+..@import("errors");
+..@import("strings");
+..@import("memory");
+
+using carla_http_error = |generic_ptr, string, bool|;
+
+extend carla_http_error {
+    carla_http_error make = fn(generic_ptr ptr, string data, bool is_error) {
+        ptr, data, is_error
+    }
+}
+
+export carla_http_error* carla_error_tuple = fn(generic_ptr ptr, c_strz data, bool is_error) {
+    let mem := alloc(sizeof(carla_http_error)) as carla_http_error*;
+    mem.* = carla_http_error.make(ptr, data::to_string(), is_error);
+    mem
+}

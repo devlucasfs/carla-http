@@ -1,0 +1,34 @@
+..@import("./http.h.crl");
+
+const io := @import("stdio");
+
+void make_payload_a_json = fn(http_mid m) {
+    if var s, r, set_payload, broke_chain := m; false;
+    if var payload, _ := r.*; false;
+    fn set_payload(r,
+        io.sprintf(
+            "{ \"content\": \"%\" }",
+            payload
+        )::as_cstr()
+    );
+}
+
+void echo = fn(http_req r, http_wri w) {
+    if var s, send := w; false;
+    if var payload, _ := r; false;
+
+    io.printf("Received payload: %\n", payload);
+    fn send(s, "Hello, world!");
+}
+
+@_start
+int main = fn() {
+    let port := 3002;
+    if var server, server_err := http_server.init(port, false);
+        server_err != nil : return 1;
+
+    server.add_service(0, "/", ::make_payload_a_json, ::echo);
+    server.run();
+
+    0
+}

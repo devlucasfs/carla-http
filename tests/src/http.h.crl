@@ -1,0 +1,63 @@
+@outside { ..@import("errors"); ..@import("memory"); }
+const io := @import("stdio");
+
+using http_err = |generic_ptr, c_strz, bool|;
+
+extern http_err http_start_listener = fn(ushort port);
+extern http_err http_start_handler = fn(generic_ptr listener);
+extern void http_set_service = fn(int method, c_strz route, fn_ref* services, int len);
+
+using http_req = |c_strz, bool|;
+
+using http_mid = |
+    generic_ptr,
+    http_req*,
+    fn_ref,
+    fn_ref
+|;
+
+using http_wri = |
+    generic_ptr,
+    fn_ref
+|;
+
+using http_server = |generic_ptr, bool|;
+extend http_server {
+    http_server* make_it = fn(generic_ptr tcp, bool debug) {
+        let server := alloc(sizeof(http_server)) as http_server*;
+        server.* = http_server { tcp, debug };
+        server
+    }
+
+    @uncert(http_server*) init = fn(ushort port, bool debug) {
+        if var tcp, err, check := http_start_listener(port); check {
+            io.printf("Runtime error: %\n", err);
+            nil, err as error
+        }
+
+        if debug : io.printf("Server running on %\n", port);
+        make_it(tcp, debug), nil
+    }
+}
+
+extend http_server* {
+    int add_service = fn(self, int method, c_strz route, []fn_ref) {
+        if var sz, raw := varargs; false;
+        if var tcp, debug := self.*.*; false;
+
+        if sz <= 0 {
+            io.printf("[Runtime error] Fail when to add the route `%`: You need to enter a service to it.\n", route);
+            0
+        }
+
+        if debug : io.printf("Adding the route `%` with % services\n", route, sz);
+
+        http_set_service(method, route, raw, sz);
+    }
+
+    http_err run = fn(self) {
+        if var tcp, debug := self.*.*; false;
+        if debug : io.printf("Launching server.\n");
+        http_start_handler(tcp);
+    }
+}

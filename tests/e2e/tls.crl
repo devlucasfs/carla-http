@@ -1,0 +1,112 @@
+-- Used by run.sh: a server with the certificate in files, that a WebSocket can stop.
+..@import("./../src/http.h.crl");
+..@import("./../src/websocket.h.crl");
+..@import("strings");
+const io := @import("stdio");
+
+service[hello] { _w.text("hello"); }
+service[old_names] { _w.status(202); _w.text(_r.header("x-a")::to_string()); }
+service[new_names : req res] { res.status(203); res.text(req.header("x-a")::to_string()); }
+service[fields : req res] { res.text(payload); }
+middleware[old_refuse] { _m.refuse(401); }
+middleware[new_refuse : mid] { mid.refuse(402); }
+middleware[new_payload : mid] { mid.set_payload("renamed"); }
+
+-- Every method of the three tuples
+void all_mid = fn(http_mid mid) {
+    let seen := io.sprintf("% % % % % % % %|", mid.method(), mid.path(), mid.query(), mid.version(),
+        mid.payload(), mid.size(), mid.header("x-a"), mid.body()::as_cstr());
+    if mid.is("POST") && !mid.is("GET") && mid.has_header("x-a") && !mid.has_header("x-b") {
+        mid.set_payload(seen);
+    }
+    mid.set_header("x-mid", "yes");
+    seen.deinit();
+}
+void all_req = fn(http_req req, http_wri res) {
+    let seen := io.sprintf("% % % % % % %", req.method(), req.path(), req.query(), req.version(),
+        req.size(), req.header("x-a"), req.is("POST"));
+    res.text(req.body());
+    res.text(seen);
+    res.text("|end");
+    seen.deinit();
+}
+void answers = fn(http_mid mid) {
+    mid.status(409);
+    mid.json("{}");
+    mid.break_chain();
+}
+void moved = fn(http_req req, http_wri res) { res.redirect(308, "/old"); }
+void binary = fn(http_req req, http_wri res) {
+    let data := req.body();
+    res.bytes("image/png", data.as_cstr() as byte*, data.len());
+}
+
+-- A middleware also reads and answers
+void gate = fn(http_mid mid) {
+    let who := mid.cookie("who");
+    if who == nil || mid.param("id") == nil || mid.query("q") == nil {
+        mid.refuse(401);
+    } else if mid.query_int("stream", 0) == 1 {
+        mid.write("from ");
+        mid.write(who);
+        mid.break_chain();
+    }
+}
+void saved = fn(http_req req, http_wri res) {
+    let answer := io.sprintf("% % % %", req.save_body("body.bin"), req.save_upload("none", "none.bin"),
+        req.form_int("a", 5), req.json_valid());
+    res.text(answer);
+    answer.deinit();
+}
+void formats = fn(http_req req, http_wri res) {
+    let small := 200 as ubyte;
+    let negative := -3 as int32;
+    res.textf("% % % % % % %%", req.query("none"), req.body(), small, negative, 1.5, true);
+    res.printf("|%:1 %:0", 1, "a");
+}
+void small_file = fn(http_req req, http_wri res) {
+    if res.send_file("nothing.txt") == 1 : res.status(500);
+    if res.send_file("page.html") == 0 : res.status(404);
+}
+
+using Control = |http_server*|;
+extend Control {
+    void on_open = fn(self, ws_conn conn) { conn.send("ready"::to_string()); }
+    void on_message = fn(self, ws_conn conn, ws_msg msg) {
+        let server := self->0.*;
+        server.stop();
+    }
+    void on_close = fn(self, ws_conn conn, int code) { io.printf("closed %\n", code); }
+}
+websocket[Control]
+
+@_start
+int main = fn() {
+    if var server, server_err := http_server.init_tls("127.0.0.1", 3003, "cert.pem", "key.pem", false);
+        server_err != nil : return 1;
+
+    if server.port() != 3003 : return 2;
+    if server.add_service(GET, "/", ::hello) != 1 : return 3;
+    server.add_service(GET, "/old", ::old_names);
+    server.add_service(GET, "/new", ::new_names);
+    server.add_service(GET, "/old-refuse", ::old_refuse, ::hello);
+    server.add_service(GET, "/new-refuse", ::new_refuse, ::hello);
+    server.add_service(GET, "/fields", ::new_payload, ::fields);
+    server.add_service(POST, "/all", ::all_mid, ::all_req);
+    server.add_service(GET, "/answers", ::answers, ::hello);
+    server.add_service(GET, "/moved", ::moved);
+    server.add_service(POST, "/binary", ::binary);
+    server.add_service(GET, "/gate/:id", ::gate, ::hello);
+    server.add_service(POST, "/saved", ::saved);
+    server.add_fast_service(POST, "/formats", ::formats);
+    server.add_fast_service(GET, "/fast", ::hello);
+    server.add_service(GET, "/file", ::small_file);
+    if server.add_folder("/x", "./not here") != 0 : return 5;
+    server.max_body(100);
+    let control := .(Control { server });
+    if server.add_websocket("/control", control.websocket()) != 1 : return 4;
+
+    server.run();
+    io.println("stopped");
+    0
+}

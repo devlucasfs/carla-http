@@ -1,33 +1,156 @@
 ..@import("./http.h.crl");
-
+..@import("./websocket.h.crl");
+..@import("memory");
+..@import("strings");
 const io := @import("stdio");
 
-void make_payload_a_json = fn(http_mid m) {
-    if var s, r, set_payload, broke_chain := m; false;
-    if var payload, _ := r.*; false;
-    fn set_payload(r,
-        io.sprintf(
-            "{ \"content\": \"%\" }",
-            payload
-        )::as_cstr()
-    );
+-- ── HTTP ─────────────────────────────────────────────────────────────────────────────────
+
+void rewrite = fn(http_mid mid) {
+    mid.set_payload("Sent by middleware\n");
 }
 
-void echo = fn(http_req r, http_wri w) {
-    if var s, send := w; false;
-    if var payload, _ := r; false;
-
-    io.printf("Received payload: %\n", payload);
-    fn send(s, "Hello, world!");
+void only_with_key = fn(http_mid mid) {
+    if !mid.has_header("x-key") : mid.refuse(401);
 }
+
+void home = fn(http_req req, http_wri res) {
+    let page := io.sprintf("<h1>Carla</h1><p>You are using %</p>", req.version());
+    res.html(page);
+    page.deinit();
+}
+
+void echo = fn(http_req req, http_wri res) {
+    let answer := io.sprintf("% % (%) over %: %",
+        req.method(), req.path(), req.query(), req.version(), req.payload());
+    res.header("x-powered-by", "Carla");
+    res.text(answer);
+    answer.deinit();
+}
+
+void create = fn(http_req req, http_wri res) {
+    res.status(201);
+    res.json("{\"created\":true}");
+}
+
+void by_hand = fn(http_req req, http_wri res) {
+    res.raw("HTTP/1.1 202 Accepted\r\nX-Raw: yes\r\n\r\nby hand");
+}
+
+-- /users/7?fields=name
+void show_user = fn(http_req req, http_wri res) {
+    if req.has_query("fields") {
+        res.textf("user % page % fields %",
+            req.param_int("id", 0), req.query_int("page", 1), req.query("fields"));
+    } else { res.status(400); res.text("Which `fields`?"); }
+}
+
+-- {"user":{"name":"Ana","tags":["a","b"]},"age":30}
+void register = fn(http_req req, http_wri res) {
+    let name := req.json_get("user.name");
+    if name == nil { res.status(422); res.json("{\"error\":\"user.name\"}"); }
+    else {
+        let answer := io.sprintf("% (%) %", name, req.json_int("age", 0), req.json_get("user.tags.1", "no tag"));
+        res.set_cookie("session", name, 3600);
+        res.text(answer);
+        answer.deinit();
+    }
+}
+
+void send_photo = fn(http_req req, http_wri res) {
+    let photo := req.upload("photo");
+    @destruct(photo);
+    if data == nil { res.status(400); res.text("No photo"); }
+    else {
+        let answer := io.sprintf("%: % (%), % bytes", req.form("title", "untitled"), filename, content_type, size);
+        res.text(answer);
+        answer.deinit();
+    }
+}
+
+void send_source = fn(http_req req, http_wri res) {
+    if res.download("src/main.crl", "carla example.crl") == 0 : res.status(404);
+}
+
+-- new EventSource("/clock").addEventListener("tick", (event) => ...)
+void clock = fn(http_req req, http_wri res) {
+    for let i : 0..3 {
+        let line := io.sprintf("% of 3", i + 1);
+        let listening := res.event("tick", line);
+        line.deinit();
+        if listening == 0 : break;
+        http_sleep(50);
+    }
+}
+
+-- Of any size, without having it in memory
+void count_bytes = fn(http_req req, http_wri res) {
+    let total := 0 as ulong;
+    let last := 1;
+    while last == 1 {
+        if let _, size, state := req.read(); true {
+            total += size;
+            last = state;
+        }
+    }
+    let answer := io.sprintf("% bytes", total);
+    if last == 0 : res.text(answer);
+    answer.deinit();
+}
+
+-- ── WebSocket ────────────────────────────────────────────────────────────────────────────
+
+using Chat = |int `id:"count"`, c_strz `id:"nick"`|;
+
+extend Chat {
+    void on_open = fn(self, ws_conn conn) {
+        let hello := io.sprintf("Welcome, %!", self->1.*);
+        conn.send(hello.to_string());
+        hello.deinit();
+    }
+
+    void on_message = fn(self, ws_conn conn, ws_msg msg) {
+        @destruct(msg);
+        if strcmp_z(text, "bye") == 0 { conn.close(1000); }
+        else {
+            self->0.* += 1;
+            let line := io.sprintf("% #%: %", self->1.*, self->0.*, text);
+            conn.broadcast(line.to_string());
+            line.deinit();
+        }
+    }
+
+    void on_close = fn(self, ws_conn conn, int code) {
+        io.printf("A chat of % messages ended with %\n", self->0.*, code);
+    }
+}
+websocket[Chat]
 
 @_start
 int main = fn() {
     let port := 3002;
-    if var server, server_err := http_server.init(port, false);
+    if var server, server_err := http_server.init_dev(port, true);
         server_err != nil : return 1;
 
-    server.add_service(0, "/", ::make_payload_a_json, ::echo);
+    server.add_service(GET, "/", ::home);
+    server.add_service(GET, "/echo", ::echo);
+    server.add_service(POST, "/echo", ::echo);
+    server.add_service(POST, "/middleware", ::rewrite, ::echo);
+    server.add_service(GET, "/private", ::only_with_key, ::home);
+    server.add_service(PUT, "/item", ::create);
+    server.add_service(GET, "/raw", ::by_hand);
+
+    server.add_fast_service(GET, "/users/:id", ::show_user);
+    server.add_service(POST, "/users", ::register);
+    server.add_service(POST, "/photo", ::send_photo);
+    server.add_service(GET, "/source", ::send_source);
+    server.add_service(GET, "/clock", ::clock);
+    server.add_stream_service(POST, "/count", ::count_bytes);
+    server.add_folder("/static", "./public");
+
+    let chat := .(Chat { 0, "guest" });
+    server.add_websocket("/chat", chat.websocket());
+
     server.run();
 
     0

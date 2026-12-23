@@ -1,0 +1,5 @@
+uvicorn
+uvloop
+httptools
+granian
+hypercorn[h3]

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>carla-http</title>
+<h1>Carla</h1>
+<ul id="ticks"></ul>
+<script>
+    const source = new EventSource("/clock");
+    source.addEventListener("tick", (event) => {
+        const item = document.createElement("li");
+        item.textContent = event.data;
+        ticks.append(item);
+    });
+    // it would connect again, for another three
+    source.onerror = () => source.close();
+</script>

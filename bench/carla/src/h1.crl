@@ -1,0 +1,8 @@
+..@import("./routes.crl");
+
+@_start
+int main = fn() {
+    if var server, err := http_server.init(4001, false); err != nil : return 1;
+    serve(server);
+    0
+}

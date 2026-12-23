@@ -1,5 +1,0 @@
-cargo:rerun-if-changed=/home/dev_lucasfs/Documents/carla-http/carla-core/target/x86_64-linux/shared-object/shared.so
-cargo:rerun-if-changed=build.rs
-cargo:rustc-link-arg=-Wl,--no-as-needed
-cargo:rustc-link-arg=/home/dev_lucasfs/Documents/carla-http/carla-core/target/x86_64-linux/shared-object/shared.so
-cargo:rustc-link-arg=-Wl,-rpath,/home/dev_lucasfs/Documents/carla-http/carla-core/target/x86_64-linux/shared-object

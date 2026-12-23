@@ -1,0 +1,20 @@
+..@import("./../../../tests/src/http.h.crl");
+..@import("strings");
+const io := @import("stdio");
+
+void hello = fn(http_req req, http_wri res) { res.text("hello"); }
+
+void show_user = fn(http_req req, http_wri res) {
+    res.textf("user % page %", req.param_int("id", 0), req.query_int("page", 0));
+}
+
+void nap = fn(http_req req, http_wri res) { http_sleep(1000); res.text("hello"); }
+
+void serve = fn(http_server* server) {
+    server.add_fast_service(GET, "/hello", ::hello);
+    server.add_fast_service(GET, "/users/:id", ::show_user);
+    server.add_service(GET, "/slow/hello", ::hello);
+    server.add_service(GET, "/slow/users/:id", ::show_user);
+    server.add_service(GET, "/slow/nap", ::nap);
+    server.run();
+}

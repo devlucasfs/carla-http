@@ -1,0 +1,81 @@
+@outside { ..@import("strings"); ..@import("./http.h.crl"); }
+
+-- Turns a tuple into a WebSocket. Extend it with the three functions, and `websocket[...]`
+-- makes the rest:
+--
+--     using Chat = |int, c_strz|;
+--
+--     extend Chat {
+--         void on_open    = fn(self, ws_conn conn) { ... }
+--         void on_message = fn(self, ws_conn conn, ws_msg msg) { ... }
+--         void on_close   = fn(self, ws_conn conn, int code) { ... }
+--     }
+--     websocket[Chat]
+--
+--     let chat := .(Chat { 0, "guest" });
+--     server.add_websocket("/chat", chat.websocket());
+--
+-- Each connection has its own copy of the tuple, that starts as the one given to
+-- `add_websocket`. The functions of a connection run one at a time; the ones of different
+-- connections run at the same time, so what a pointer in the tuple reaches is shared.
+--
+-- It works over HTTP/1.1 (ws:// and wss://), HTTP/2 and HTTP/3.
+
+-- A copy can be kept: after the connection ends, its functions only give 0.
+using ws_conn = |ulong `id:"conn_id"`, ulong `id:"room"`|;
+
+-- `text` ends with a NUL, and is only valid until `on_message` returns.
+using ws_msg = |c_strz `id:"text"`, ulong `id:"size"`, bool `id:"binary"`|;
+
+using ws_handlers = |generic_ptr, ulong, fn_ref, fn_ref, fn_ref|;
+
+extern int    http_set_websocket = fn(generic_ptr listener, c_strz route, ws_handlers* handlers);
+extern int    http_ws_send       = fn(ulong id, byte* data, int size, bool binary);
+extern int    http_ws_broadcast  = fn(ulong room, ulong except, byte* data, int size, bool binary);
+extern int    http_ws_close      = fn(ulong id, int code);
+extern c_strz http_ws_header     = fn(ulong id, c_strz name);
+
+extend ws_conn {
+    -- 1 if it was queued. Text has to be UTF-8.
+    int send = fn(self, string data) {
+        http_ws_send(self->0.*, data.as_cstr() as byte*, data.len() as int, false)
+    }
+    int send_bytes = fn(self, byte* data, ulong size) {
+        http_ws_send(self->0.*, data, size as int, true)
+    }
+
+    -- To everybody in the same route, or to everybody but this one. How many they are.
+    int broadcast = fn(self, string data) {
+        http_ws_broadcast(self->1.*, 0 as ulong, data.as_cstr() as byte*, data.len() as int, false)
+    }
+    int broadcast_others = fn(self, string data) {
+        http_ws_broadcast(self->1.*, self->0.*, data.as_cstr() as byte*, data.len() as int, false)
+    }
+
+    -- 1000 is a normal end, and 4000 to 4999 are yours
+    int close = fn(self, int code) { http_ws_close(self->0.*, code) }
+
+    -- From the handshake. A browser lets any site open a WebSocket to you: when it uses
+    -- cookies, check the "origin". `nil` when it isn't there.
+    c_strz header = fn(self, c_strz name) { http_ws_header(self->0.*, name) }
+}
+
+our @match { websocket[t:$identifier] } {
+    extend $t {
+        void ws_on_open    = fn(self, ws_conn* conn) { self.*.on_open(conn.*); }
+        void ws_on_message = fn(self, ws_conn* conn, ws_msg* msg) { self.*.on_message(conn.*, msg.*); }
+        void ws_on_close   = fn(self, ws_conn* conn, int code) { self.*.on_close(conn.*, code); }
+
+        ws_handlers websocket = fn(self) {
+            self as generic_ptr, @sizeof($t) as ulong, ::$t.ws_on_open, ::$t.ws_on_message, ::$t.ws_on_close
+        }
+    }
+}
+
+extend http_server* {
+    -- 0 when it fails
+    int add_websocket = fn(self, c_strz route, ws_handlers handlers) {
+        @destruct(self.*.*);
+        return http_set_websocket(tcp, route, &handlers);
+    }
+}

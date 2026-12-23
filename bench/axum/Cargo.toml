@@ -1,0 +1,23 @@
+[package]
+name = "axum-bench"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = { version = "0.8", features = ["http2"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
+h3 = "0.0.9"
+h3-quinn = "0.0.12"
+http = "1"
+http-body-util = "0.1"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+tower = { version = "0.5", features = ["util"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

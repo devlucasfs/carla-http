@@ -1,0 +1,488 @@
+@outside { ..@import("errors"); ..@import("memory"); ..@import("strings"); }
+const io := @import("stdio");
+
+-- HTTP/3 (QUIC), HTTP/2 and HTTP/1.1 on the same port. The client chooses the version, and a
+-- service doesn't have to know which one it was. The core is in ../lib.
+
+-- A service is any `void name = fn(http_req req, http_wri res) { ... }`, and a middleware any
+-- `void name = fn(http_mid mid) { ... }`. These macros are a short form of them:
+--
+--     service[name] { ... }             the parameters are `_r` and `_w`
+--     service[name : req res] { ... }   the parameters have the names that you give
+--     middleware[name] { ... }          the parameter is `_m`
+--     middleware[name : mid] { ... }
+--
+-- In all of them the members of the tuples are also variables, by their `id`.
+our @match { service[t:$identifier : r:$identifier w:$identifier] b:$block } {
+    void $t = fn(http_req $r, http_wri $w) {
+        @destruct($r); @destruct($w); repeat $b while false;
+    }
+}
+
+our @match { service[t:$identifier] b:$block } {
+    void $t = fn(http_req _r, http_wri _w) {
+        @destruct(_r); @destruct(_w); repeat $b while false;
+    }
+}
+
+our @match { middleware[t:$identifier : m:$identifier] b:$block } {
+    void $t = fn(http_mid $m) {
+        @destruct($m); repeat $b while false;
+    }
+}
+
+our @match { middleware[t:$identifier] b:$block } {
+    void $t = fn(http_mid _m) {
+        @destruct(_m); repeat $b while false;
+    }
+}
+
+-- The same numbers of lib/src/methods.rs
+our const GET     := 0;
+our const POST    := 1;
+our const OPTIONS := 3;
+our const HEAD    := 4;
+our const DELETE  := 5;
+our const PATCH   := 6;
+our const TRACE   := 7;
+our const PUT     := 8;
+our const QUERY   := 10;
+
+using http_err = |generic_ptr, c_strz, bool|;
+
+extern http_err http_start_listener = fn(c_strz host, ushort port, bool secure, c_strz cert, c_strz key);
+extern http_err http_start_handler  = fn(generic_ptr listener);
+extern void     http_stop           = fn(generic_ptr listener);
+extern int      http_port           = fn(generic_ptr listener);
+extern int      http_set_service    = fn(generic_ptr listener, int method, c_strz route, fn_ref* services, int len);
+
+extern c_strz   http_req_header     = fn(generic_ptr ctx, c_strz name);
+extern int      http_set_stream_service = fn(generic_ptr listener, int method, c_strz route, fn_ref* services, int len);
+extern int      http_set_fast_service = fn(generic_ptr listener, int method, c_strz route, fn_ref* services, int len);
+extern int      http_set_folder     = fn(generic_ptr listener, c_strz prefix, c_strz folder);
+extern int      http_set_max_body   = fn(generic_ptr listener, int size);
+
+extern c_strz   http_req_param      = fn(generic_ptr ctx, c_strz name);
+extern c_strz   http_req_query      = fn(generic_ptr ctx, c_strz name);
+extern c_strz   http_req_cookie     = fn(generic_ptr ctx, c_strz name);
+extern c_strz   http_req_form       = fn(generic_ptr ctx, c_strz name);
+extern c_strz   http_req_json       = fn(generic_ptr ctx, c_strz path);
+extern int      http_req_json_int   = fn(generic_ptr ctx, c_strz path, int fallback);
+extern int      http_req_json_valid = fn(generic_ptr ctx);
+extern int      http_req_save       = fn(generic_ptr ctx, c_strz name, c_strz path);
+extern int      http_text_int       = fn(c_strz value, int fallback);
+
+-- Waits, without stopping the other requests
+extern void     http_sleep          = fn(int milliseconds);
+
+extern void     http_mid_break      = fn(generic_ptr ctx);
+extern int      http_req_payload    = fn(generic_ptr ctx, byte* data, int size);
+extern int      http_res_status     = fn(generic_ptr ctx, int code);
+extern int      http_res_header     = fn(generic_ptr ctx, c_strz name, c_strz value);
+extern int      http_res_format     = fn(generic_ptr ctx, c_strz content_type, c_strz format, ulong count, string* types, byte* values);
+extern int      http_res_send       = fn(generic_ptr ctx, byte* data, int size);
+extern int      http_res_event      = fn(generic_ptr ctx, c_strz name, byte* data, int size);
+extern int      http_res_file       = fn(generic_ptr ctx, c_strz path, c_strz save_as);
+extern int      http_res_cookie     = fn(generic_ptr ctx, c_strz name, c_strz value, int max_age);
+extern int      http_res_write      = fn(generic_ptr ctx, c_strz content_type, byte* data, int size);
+
+-- A file of a form. All of it is `nil` when it isn't there. The name comes from the client:
+-- don't use it as a path.
+using http_upload = |
+    c_strz `id:"filename"`,
+    c_strz `id:"content_type"`,
+    byte*  `id:"data"`,
+    ulong  `id:"size"`
+|;
+
+-- A piece of the body. `state` is 1, and then 0 at the end, or -1 if the client went away.
+using http_chunk = |
+    c_strz `id:"data"`,
+    ulong  `id:"size"`,
+    int    `id:"state"`
+|;
+
+extern http_upload http_req_upload = fn(generic_ptr ctx, c_strz name);
+extern http_chunk  http_req_read   = fn(generic_ptr ctx);
+
+-- What it points to is only valid until the service returns.
+using http_req = |
+    c_strz      `id:"payload"`,
+    ulong       `id:"payload_size"`,
+    c_strz      `id:"method"`,
+    c_strz      `id:"path"`,
+    c_strz      `id:"query"`,
+    c_strz      `id:"version"`,
+    generic_ptr
+|;
+
+using http_mid = |
+    generic_ptr `id:"tcp_stream"`,
+    http_req*   `id:"r"`,
+    bool        `id:"broke"`
+|;
+
+using http_wri = |
+    generic_ptr `id:"tcp_stream"`,
+    http_req*   `id:"request"`
+|;
+
+-- A method that takes text accepts "...", a `string` and a `heap_string`: BODY uses it as
+-- `data` and `size`.
+@define TEXT_METHOD(NAME, BODY) {
+    int NAME = fn(self, string content) {
+        let data := content.as_cstr() as byte*;
+        let size := content.len() as int;
+        BODY
+    }
+    int NAME = fn(self, heap_string content) {
+        let data := content.as_cstr() as byte*;
+        let size := content.len() as int;
+        BODY
+    }
+    int NAME = fn(self, c_strz content) {
+        let sized := content.to_string();
+        let data := content as byte*;
+        let size := sized.len() as int;
+        BODY
+    }
+}
+
+-- A text by its name, and the same with what to give when it isn't there
+@define TEXT_READER(NAME, FUNCTION, CTX) {
+    c_strz NAME = fn(self, c_strz name) { FUNCTION(CTX, name) }
+    c_strz NAME = fn(self, c_strz name, c_strz fallback) {
+        let found := FUNCTION(CTX, name);
+        if found == nil { fallback } else { found }
+    }
+}
+
+-- What reads the request, the same in a service and in a middleware. The ones that give a
+-- `c_strz` give `nil` when there is nothing with that name. Compare it with `nil`, and not with
+-- `nullptr`: the compiler makes that one the address of an empty text, and it is never equal. A `nil` in a
+-- `printf` ends the program: give a second text, `req.query("q", "")`, and there is no `nil`.
+@define READ_METHODS(CTX) {
+    TEXT_READER(header, http_req_header, CTX)
+    bool   has_header = fn(self, c_strz name) { http_req_header(CTX, name) as ulong != 0 }
+    TEXT_READER(cookie, http_req_cookie, CTX)
+
+    -- The `id` of the route "/users/:id"
+    TEXT_READER(param, http_req_param, CTX)
+    int    param_int  = fn(self, c_strz name, int fallback) { http_text_int(http_req_param(CTX, name), fallback) }
+
+    -- The `q` of "/search?q=a", already decoded
+    TEXT_READER(query, http_req_query, CTX)
+    int    query_int  = fn(self, c_strz name, int fallback) { http_text_int(http_req_query(CTX, name), fallback) }
+    bool   has_query  = fn(self, c_strz name) { http_req_query(CTX, name) as ulong != 0 }
+
+    -- A field of a form, urlencoded or multipart, and a file of a multipart one
+    TEXT_READER(form, http_req_form, CTX)
+    int    form_int   = fn(self, c_strz name, int fallback) { http_text_int(http_req_form(CTX, name), fallback) }
+    http_upload upload = fn(self, c_strz name) { http_req_upload(CTX, name) }
+
+    -- A value of a JSON body by its path, as "user.tags.0". What isn't a text comes as JSON.
+    TEXT_READER(json_get, http_req_json, CTX)
+    int    json_int   = fn(self, c_strz name, int fallback) { http_req_json_int(CTX, name, fallback) }
+    bool   json_valid = fn(self) { http_req_json_valid(CTX) != 0 }
+
+    -- To a file: an upload, or the whole body. 0 when it fails.
+    int save_upload   = fn(self, c_strz name, c_strz file) { http_req_save(CTX, name, file) }
+    int save_body     = fn(self, c_strz file) { http_req_save(CTX, nil as c_strz, file) }
+
+    -- The next piece, in a route of `add_stream_service`. It is valid until the next one.
+    http_chunk read   = fn(self) { http_req_read(CTX) }
+}
+
+-- What answers, the same in a service and in a middleware. The response goes out when the
+-- chain ends. Without a status, it is a 200. They give 0 when the value isn't valid.
+@define ANSWER_METHODS {
+    int status = fn(self, int code) { http_res_status(self->0.*, code) }
+    int set_header = fn(self, c_strz name, c_strz value) { http_res_header(self->0.*, name, value) }
+
+    TEXT_METHOD(html, http_res_write(self->0.*, "text/html; charset=utf-8", data, size))
+    TEXT_METHOD(text, http_res_write(self->0.*, "text/plain; charset=utf-8", data, size))
+    TEXT_METHOD(json, http_res_write(self->0.*, "application/json", data, size))
+
+    -- Without a content type. When it starts with `HTTP/1.1 200 OK`, it is the whole response.
+    TEXT_METHOD(raw, http_res_write(self->0.*, nil as c_strz, data, size))
+
+    -- As `printf`, straight into the response. It is much faster than a `sprintf`, that asks the
+    -- system for memory, and shows a `nil` text as "nil". `printf` doesn't set a content type.
+    int textf = fn(self, c_strz format, []dyn) {
+        if var count, types, values := varargs; false {}
+        http_res_format(self->0.*, "text/plain; charset=utf-8", format, count, types, values)
+    }
+    int printf = fn(self, c_strz format, []dyn) {
+        if var count, types, values := varargs; false {}
+        http_res_format(self->0.*, nil as c_strz, format, count, types, values)
+    }
+
+    int bytes = fn(self, c_strz content_type, byte* data, ulong size) {
+        http_res_write(self->0.*, content_type, data, size as int)
+    }
+
+    -- Little by little: it goes to the client now, and after the first one the status and the
+    -- headers can't change. 0 when the client isn't there anymore: stop then.
+    TEXT_METHOD(write, http_res_send(self->0.*, data, size))
+    int write_bytes = fn(self, byte* data, ulong size) { http_res_send(self->0.*, data, size as int) }
+
+    -- Server-Sent Events, for the `EventSource` of the browser. The name can be "".
+    int event = fn(self, c_strz name, c_strz data) {
+        let sized := data.to_string();
+        http_res_event(self->0.*, name, data as byte*, sized.len() as int)
+    }
+    int event = fn(self, c_strz name, heap_string data) {
+        http_res_event(self->0.*, name, data.as_cstr() as byte*, data.len() as int)
+    }
+
+    -- 0 when there is no such file, and then the response is still yours to write. The type
+    -- comes from the extension. It is sent in pieces, whatever its size.
+    int send_file = fn(self, c_strz file) { http_res_file(self->0.*, file, nil as c_strz) }
+    int download  = fn(self, c_strz file, c_strz save_as) { http_res_file(self->0.*, file, save_as) }
+
+    -- In seconds; -1 is until the browser closes, and 0 takes it out
+    int set_cookie = fn(self, c_strz name, c_strz value, int max_age) {
+        http_res_cookie(self->0.*, name, value, max_age)
+    }
+
+    -- 302, 303, 307 or 308
+    int redirect = fn(self, int code, c_strz location) {
+        http_res_status(self->0.*, code);
+        http_res_header(self->0.*, "location", location)
+    }
+}
+
+extend http_req {
+    c_strz payload = fn(self) { self->0.* }
+    ulong  size    = fn(self) { self->1.* }
+    -- The payload with its size: also right when there are NULs in it
+    string body    = fn(self) { self->1.*, self->0.* }
+
+    c_strz method  = fn(self) { self->2.* }
+    c_strz path    = fn(self) { self->3.* }
+    c_strz query   = fn(self) { self->4.* }
+    c_strz version = fn(self) { self->5.* }
+    bool   is      = fn(self, c_strz name) { strcmp_z(self->2.*, name) == 0 }
+
+    READ_METHODS(self->6.*)
+}
+
+extend http_wri {
+    ANSWER_METHODS
+    int header = fn(self, c_strz name, c_strz value) { http_res_header(self->0.*, name, value) }
+}
+
+extend http_mid {
+    ANSWER_METHODS
+
+    c_strz payload = fn(self) { let req := self->1.*; req->0.* }
+    ulong  size    = fn(self) { let req := self->1.*; req->1.* }
+    string body    = fn(self) { let req := self->1.*; req->1.*, req->0.* }
+
+    c_strz method  = fn(self) { let req := self->1.*; req->2.* }
+    c_strz path    = fn(self) { let req := self->1.*; req->3.* }
+    c_strz query   = fn(self) { let req := self->1.*; req->4.* }
+    c_strz version = fn(self) { let req := self->1.*; req->5.* }
+    bool   is      = fn(self, c_strz name) { let req := self->1.*; strcmp_z(req->2.*, name) == 0 }
+
+    READ_METHODS(self->0.*)
+
+    -- What the next ones of the chain receive
+    TEXT_METHOD(set_payload, http_req_payload(self->0.*, data, size))
+
+    -- The next middlewares and the service don't run: what was answered here is the response
+    void break_chain = fn(self) { http_mid_break(self->0.*); }
+    void refuse = fn(self, int code) {
+        http_res_status(self->0.*, code);
+        http_mid_break(self->0.*);
+    }
+}
+
+using http_server = |
+    generic_ptr `id:"tcp"`,
+    bool        `id:"debug"`
+|;
+
+extend http_server {
+    http_server* make_it = fn(generic_ptr tcp, bool debug) {
+        let server := alloc(sizeof(http_server)) as http_server*;
+        server.* = http_server { tcp, debug };
+        server
+    }
+
+    @uncert(http_server*) open = fn(c_strz host, ushort port, bool secure, c_strz cert, c_strz key, bool debug) {
+        if var tcp, err, check := http_start_listener(host, port, secure, cert, key); check {
+            io.printf("Runtime error: %\n", err);
+            return nil, err as error;
+        }
+
+        if debug {
+            if secure { io.printf("Server running on https://%:% (HTTP/3 and HTTP/2)\n", host, http_port(tcp)); }
+            else { io.printf("Server running on http://%:%\n", host, http_port(tcp)); }
+        }
+        return http_server.make_it(tcp, debug), nil;
+    }
+
+    -- Without TLS, and so without HTTP/3: for this machine, or behind a proxy
+    @uncert(http_server*) init = fn(ushort port, bool debug) {
+        http_server.open("127.0.0.1", port, false, "", "", debug)
+    }
+
+    -- HTTP/3 and HTTP/2 for development: the certificate is made now, and nobody trusts it
+    @uncert(http_server*) init_dev = fn(ushort port, bool debug) {
+        http_server.open("127.0.0.1", port, true, "", "", debug)
+    }
+
+    -- HTTP/3 and HTTP/2. `cert` and `key` are PEM files; "0.0.0.0" accepts who is outside
+    @uncert(http_server*) init_tls = fn(c_strz host, ushort port, c_strz cert, c_strz key, bool debug) {
+        http_server.open(host, port, true, cert, key, debug)
+    }
+}
+
+extend http_server* {
+    -- The last one is the service, and the ones before it are middlewares. 0 when it fails.
+    -- A route can have names, "/users/:id", and end with one that takes the rest, "/files/*path".
+    int add_service = fn(self, int method, c_strz route, []fn_ref) {
+        if var sz, raw := varargs; false {}
+        @destruct(self.*.*);
+
+        if sz <= 0 {
+            io.printf("[Runtime error] Fail when to add the route `%`: You need to enter a service to it.\n", route);
+            return 0;
+        }
+
+        if debug : io.printf("Adding the route `%` with % services\n", route, sz);
+
+        return http_set_service(tcp, method, route, raw, sz as int);
+    }
+
+    -- As `add_service`, for services that only calculate. `add_service` learns which routes are
+    -- quick and doesn't give them a thread, so this one is only a bit faster, and from the first
+    -- request. While it runs, the other requests of its thread wait: no `http_sleep`, disk, network
+    -- or long work in it. A `write` that would have to wait for the client fails.
+    int add_fast_service = fn(self, int method, c_strz route, []fn_ref) {
+        if var sz, raw := varargs; false {}
+        @destruct(self.*.*);
+        return http_set_fast_service(tcp, method, route, raw, sz as int);
+    }
+
+    -- As `add_service`, but the body isn't read before, so it has no limit: the service does it
+    -- with `req.read()`, and until then the payload is empty.
+    int add_stream_service = fn(self, int method, c_strz route, []fn_ref) {
+        if var sz, raw := varargs; false {}
+        @destruct(self.*.*);
+        return http_set_stream_service(tcp, method, route, raw, sz as int);
+    }
+
+    -- Serves the files of a folder: ("/static", "./public"). The hidden ones, and what is out of
+    -- it, are never sent. 0 when the folder doesn't exist.
+    int add_folder = fn(self, c_strz prefix, c_strz folder) {
+        @destruct(self.*.*);
+        return http_set_folder(tcp, prefix, folder);
+    }
+
+    -- Of a body that is read whole, in bytes. 16 MiB if it isn't called.
+    int max_body = fn(self, int size) {
+        @destruct(self.*.*);
+        return http_set_max_body(tcp, size);
+    }
+
+    int port = fn(self) {
+        @destruct(self.*.*);
+        return http_port(tcp);
+    }
+
+    -- Only returns after a `stop`
+    http_err run = fn(self) {
+        @destruct(self.*.*);
+        if debug : io.printf("Launching server.\n");
+        http_start_handler(tcp)
+    }
+
+    void stop = fn(self) {
+        @destruct(self.*.*);
+        http_stop(tcp);
+    }
+}
+
+-- WebSocket
+
+-- Turns a tuple into a WebSocket. Extend it with the three functions, and `websocket[...]`
+-- makes the rest:
+--
+--     using Chat = |int, c_strz|;
+--
+--     extend Chat {
+--         void on_open    = fn(self, ws_conn conn) { ... }
+--         void on_message = fn(self, ws_conn conn, ws_msg msg) { ... }
+--         void on_close   = fn(self, ws_conn conn, int code) { ... }
+--     }
+--     websocket[Chat]
+--
+--     let chat := .(Chat { 0, "guest" });
+--     server.add_websocket("/chat", chat.websocket());
+--
+-- Each connection has its own copy of the tuple, that starts as the one given to
+-- `add_websocket`. The functions of a connection run one at a time; the ones of different
+-- connections run at the same time, so what a pointer in the tuple reaches is shared.
+--
+-- It works over HTTP/1.1 (ws:// and wss://), HTTP/2 and HTTP/3.
+
+-- A copy can be kept: after the connection ends, its functions only give 0.
+using ws_conn = |ulong `id:"conn_id"`, ulong `id:"room"`|;
+
+-- `text` ends with a NUL, and is only valid until `on_message` returns.
+using ws_msg = |c_strz `id:"text"`, ulong `id:"size"`, bool `id:"binary"`|;
+
+using ws_handlers = |generic_ptr, ulong, fn_ref, fn_ref, fn_ref|;
+
+extern int    http_set_websocket = fn(generic_ptr listener, c_strz route, ws_handlers* handlers);
+extern int    http_ws_send       = fn(ulong id, byte* data, int size, bool binary);
+extern int    http_ws_broadcast  = fn(ulong room, ulong except, byte* data, int size, bool binary);
+extern int    http_ws_close      = fn(ulong id, int code);
+extern c_strz http_ws_header     = fn(ulong id, c_strz name);
+
+extend ws_conn {
+    -- 1 if it was queued. Text has to be UTF-8.
+    int send = fn(self, string data) {
+        http_ws_send(self->0.*, data.as_cstr() as byte*, data.len() as int, false)
+    }
+    int send_bytes = fn(self, byte* data, ulong size) {
+        http_ws_send(self->0.*, data, size as int, true)
+    }
+
+    -- To everybody in the same route, or to everybody but this one. How many they are.
+    int broadcast = fn(self, string data) {
+        http_ws_broadcast(self->1.*, 0 as ulong, data.as_cstr() as byte*, data.len() as int, false)
+    }
+    int broadcast_others = fn(self, string data) {
+        http_ws_broadcast(self->1.*, self->0.*, data.as_cstr() as byte*, data.len() as int, false)
+    }
+
+    -- 1000 is a normal end, and 4000 to 4999 are yours
+    int close = fn(self, int code) { http_ws_close(self->0.*, code) }
+
+    -- From the handshake. A browser lets any site open a WebSocket to you: when it uses
+    -- cookies, check the "origin". `nil` when it isn't there.
+    c_strz header = fn(self, c_strz name) { http_ws_header(self->0.*, name) }
+}
+
+our @match { websocket[t:$identifier] } {
+    extend $t {
+        void ws_on_open    = fn(self, ws_conn* conn) { self.*.on_open(conn.*); }
+        void ws_on_message = fn(self, ws_conn* conn, ws_msg* msg) { self.*.on_message(conn.*, msg.*); }
+        void ws_on_close   = fn(self, ws_conn* conn, int code) { self.*.on_close(conn.*, code); }
+
+        ws_handlers websocket = fn(self) {
+            self as generic_ptr, @sizeof($t) as ulong, ::$t.ws_on_open, ::$t.ws_on_message, ::$t.ws_on_close
+        }
+    }
+}
+
+extend http_server* {
+    -- 0 when it fails
+    int add_websocket = fn(self, c_strz route, ws_handlers handlers) {
+        @destruct(self.*.*);
+        return http_set_websocket(tcp, route, &handlers);
+    }
+}

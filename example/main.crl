@@ -1,0 +1,32 @@
+-- carla build && ./target/x86_64-linux/native-bin/bin, and then http://localhost:3000
+..@import("./../include.h.crl");
+
+void home = fn(http_req req, http_wri res) { res.html("<h1>Carla</h1><p>Try <a href=\"/hello/ana?times=2\">/hello/ana?times=2</a></p>"); }
+
+void hello = fn(http_req req, http_wri res) { res.textf("hello, % (%)", req.param("name"), req.query_int("times", 1)); }
+
+void only_with_key = fn(http_mid mid) { if !mid.has_header("x-key") : mid.refuse(401); }
+
+-- curl -H "x-key: 1" -d '{"user":{"name":"Ana"}}' http://localhost:3000/users
+void create = fn(http_req req, http_wri res) {
+    let name := req.json_get("user.name");
+    if name == nil { res.status(422); return; }
+    res.status(201);
+    res.textf("created %", name);
+}
+
+-- A service can wait: the others don't
+void later = fn(http_req req, http_wri res) { http_sleep(1000); res.text("a second later"); }
+
+@_start
+int main = fn() {
+    if var server, err := http_server.init(3000, true); err != nil : return 1;
+
+    server.add_service(GET, "/", ::home);
+    server.add_service(GET, "/hello/:name", ::hello);
+    server.add_service(POST, "/users", ::only_with_key, ::create);
+    server.add_service(GET, "/later", ::later);
+
+    server.run();
+    0
+}

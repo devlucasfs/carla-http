@@ -37,7 +37,7 @@ def python(workers):
 
 SERVERS = {
     "carla":  lambda kind: ["./carla-tls"] if kind != "h1" else ["./carla-h1"],
-    # with `add_service`: a thread for each request, and not `add_fast_service`
+    # with `add_service`, and not `add_fast_service`
     "carla thr": lambda kind: ["./carla-tls"] if kind != "h1" else ["./carla-h1"],
     "axum":   lambda kind: ["./axum", kind, port(kind != "h1")],
     "go":     lambda kind: ["./go", "tls" if kind != "h1" else "h1", port(kind != "h1")],
@@ -88,7 +88,7 @@ def run(name, test, route, seconds):
     if kind == "h3" and name == "python": connections, flight = 4, 4
     tls = kind != "h1"
     server = subprocess.Popen(["taskset", "-c", SERVER, *SERVERS[name](kind)], cwd=here,
-        env={**os.environ, "LD_LIBRARY_PATH": "../../tests/libs", "PYTHONPATH": "../python"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        env={**os.environ, "PYTHONPATH": "../python"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         time.sleep(0.4 if name.startswith(("carla", "go", "axum")) else 2 if "python" in name else 1)
         pids = family(server.pid)

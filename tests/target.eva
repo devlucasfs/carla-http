@@ -1,7 +1,7 @@
 @target
 ' Specify the file who your entrypoint is in.
 main: "src/main.crl"
-libs: "shared:carla_http"
+libs: "shared:ssl,shared:crypto,shared:c"
 
 ' The .lua file must contain the definitions—evaluated at compile
 ' time—that will be used to cross-compile the same codebase, by

@@ -1,5 +1,4 @@
-..@import("./http.h.crl");
-..@import("./websocket.h.crl");
+..@import("./../../include.h.crl");
 ..@import("memory");
 ..@import("strings");
 const io := @import("stdio");

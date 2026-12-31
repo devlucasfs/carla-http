@@ -1,0 +1,57 @@
+-- What edge.py asks for
+..@import("./../../include.h.crl"); ..@import("strings"); ..@import("memory");
+const io := @import("stdio");
+void hello = fn(http_req req, http_wri res) { res.text("hello"); }
+void echo = fn(http_req req, http_wri res) { let b := req.body(); res.header("x-size", "yes"); res.bytes("application/octet-stream", b.as_cstr() as byte*, b.len()); }
+void seen = fn(http_req req, http_wri res) { res.textf("%|%|%|%|%|%", req.method(), req.path(), req.query(), req.param("name"), req.query("q"), req.header("x-a")); }
+void big = fn(http_req req, http_wri res) {
+    let n := req.query_int("n", 5000000); let at := alloc(.(n + 1) as ulong); let i := 0;
+    while i < n { at[i] = .(i % 251) as byte; i++; }
+    res.bytes("application/octet-stream", at, n as ulong); dump(at);
+}
+void pieces = fn(http_req req, http_wri res) {
+    let at := alloc(100000 as ulong); let i := 0; let k := 0;
+    while i < 100000 { at[i] = .(i % 251) as byte; i++; }
+    while k < 50 { if res.write_bytes(at, 100000 as ulong) == 0 { io.printf("left at %\n", k); break; } k++; }
+    dump(at);
+}
+void forever = fn(http_req req, http_wri res) { let k := 0; while res.write("tick\n") == 1 && k < 100000 { http_sleep(5); k++; } io.printf("gone after %\n", k > 0); }
+void nap = fn(http_req req, http_wri res) { http_sleep(300); res.text("slept"); }
+void moody = fn(http_req req, http_wri res) { if req.has_query("slow") { http_sleep(200); } res.text("ok"); }
+void count = fn(http_req req, http_wri res) {
+    let total := 0 as ulong; let sum := 0 as ulong; let last := 1;
+    while last == 1 { let one := req.read(); @destruct(one); total += size; last = state; let i := 0 as ulong; let p := data as uint8*; while i < size { sum += p[i] as ulong; i++; } }
+    res.textf("% % %", total, last, sum % 1000);
+}
+void ignores = fn(http_req req, http_wri res) { res.text("no"); }
+void file = fn(http_req req, http_wri res) { if res.download("public/a b.txt", "é\".txt") == 0 { res.status(404); } }
+void no_content = fn(http_req req, http_wri res) { res.status(204); }
+void bad = fn(http_req req, http_wri res) { res.textf("% % %", res.set_header("a b", "c"), res.set_header("ok", "a\r\nb: c"), res.status(5)); }
+void form = fn(http_req req, http_wri res) { let one := req.upload("f"); @destruct(one); res.textf("%|%|%", req.form("a"), filename, size); }
+void json = fn(http_req req, http_wri res) { res.textf("%|%|%", req.json_valid(), req.json_get("a.1.b"), req.json_int("n", -1)); }
+
+using Room = |int `id:"n"`|;
+extend Room {
+    void on_open = fn(self, ws_conn conn) { }
+    void on_message = fn(self, ws_conn conn, ws_msg msg) {
+        @destruct(msg);
+        if binary { conn.send_bytes(text as byte*, size); }
+        else if strcmp_z(text, "all") == 0 { conn.broadcast("everybody"::to_string()); }
+        else if strcmp_z(text, "slow") == 0 { http_sleep(300); conn.send("woke"::to_string()); }
+        else if strcmp_z(text, "end") == 0 { conn.close(4001); }
+        else { conn.send(text::to_string()); }
+    }
+    void on_close = fn(self, ws_conn conn, int code) { io.printf("ws %\n", code); }
+}
+websocket[Room]
+void serve = fn(http_server* server) {
+    server.add_service(GET, "/", ::hello); server.add_fast_service(GET, "/fast", ::hello); server.add_service(POST, "/echo", ::echo); server.add_service(PUT, "/echo", ::echo);
+    server.add_service(GET, "/seen/:name", ::seen); server.add_service(GET, "/seen/me", ::hello); server.add_service(GET, "/deep/:a/x/*name", ::seen); server.add_service(DELETE, "/seen/:name", ::seen);
+    server.add_service(GET, "/big", ::big); server.add_service(GET, "/pieces", ::pieces); server.add_service(GET, "/forever", ::forever); server.add_service(GET, "/nap", ::nap); server.add_service(GET, "/moody", ::moody);
+    server.add_stream_service(POST, "/count", ::count); server.add_stream_service(POST, "/ignores", ::ignores); server.add_service(GET, "/file", ::file); server.add_service(GET, "/204", ::no_content); server.add_service(GET, "/bad", ::bad);
+    server.add_service(POST, "/form", ::form); server.add_service(POST, "/json", ::json);
+    server.add_folder("/static", "./public");
+    let room := .(Room { 0 }); server.add_websocket("/ws", room.websocket());
+    server.max_body(8000000);
+    server.run();
+}

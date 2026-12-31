@@ -1,22 +1,16 @@
 #!/usr/bin/env bash
-# Builds everything and tests it: the core with its own tests, and then the Carla programs
-# with curl (HTTP/3, HTTP/2, HTTP/1.1) and the WebSocket of Node.
+# Builds the Carla programs and tests them with curl (HTTP/3, HTTP/2, HTTP/1.1) and the WebSocket of Node,
+# and then with edge/edge.py, that isn't a kind client.
 #
 #     ./run.sh          everything
-#     ./run.sh --quick  only the Carla part, with the libs/libcarla_http.so that is there
+#     ./run.sh --quick  only the first part
 #
-# It needs cargo, carla, openssl, node 22+ and a curl with HTTP/3.
+# It needs carla, openssl, node 22+, python 3 and a curl with HTTP/3.
 set -euo pipefail
 cd "$(dirname "$0")"
 work=$(mktemp -d)
 pids=()
 trap 'for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; rm -rf "$work"' EXIT
-
-if [ "${1:-}" != --quick ]; then
-    (cd ../lib && cargo test && cargo build --release)
-    out=$(cd ../lib && cargo metadata --format-version 1 --no-deps | node -p 'JSON.parse(fs.readFileSync(0)).target_directory')
-    install -m 755 "$out/release/libcarla_http.so" libs/libcarla_http.so
-fi
 
 failures=0
 check() { # name, expected, got
@@ -24,19 +18,19 @@ check() { # name, expected, got
     else echo "FAIL  $1"; echo "      expected: $2"; echo "      got:      $3"; failures=$((failures + 1)); fi
 }
 
-bin=target/x86_64-linux/native-bin/bin
-rm -f "$bin"; carla build -m e2e/tls.crl > "$work/build.log" || true
-[ -x "$bin" ] || { cat "$work/build.log"; exit 1; }
-cp "$bin" "$work/tls"
-rm -f "$bin"; carla build > "$work/build.log" || true
-[ -x "$bin" ] || { cat "$work/build.log"; exit 1; }
-cp "$bin" "$work/main"
+# each in its own folder, so that they can be built at the same time
+make() { # name, main
+    mkdir -p "build/$1"; cp -rf core Sake target.eva "build/$1/"; rm -rf "build/$1/target"
+    (cd "build/$1" && carla build -m "../../$2" > build.log 2>&1) || true
+    cp -f "build/$1/target/x86_64-linux/native-bin/bin" "$work/$1" || { cat "build/$1/build.log"; return 1; }
+}
+make tls e2e/tls.crl & one=$!; make main src/main.crl & two=$!
+wait $one && wait $two || exit 1
 
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost \
     -keyout "$work/key.pem" -out "$work/cert.pem" 2> /dev/null
 
-export LD_LIBRARY_PATH="$PWD/libs"
 "$work/main" > "$work/main.log" 2>&1 & pids+=($!); main=$!
 (cd "$work" && exec ./tls) > "$work/tls.log" 2>&1 & pids+=($!); tls=$!
 ready() { curl -sk -m 1 -o /dev/null --retry 20 --retry-connrefused --retry-delay 0 --retry-max-time 5 "$1"; }
@@ -133,4 +127,6 @@ status=0; timeout 10 tail --pid="$tls" -f /dev/null || true; wait "$tls" || stat
 check "stop ends the program" "0 closed 1001 stopped" "$status $(xargs < "$work/tls.log")"
 check "the server is alive" "200" "$($h3 $u/ -o /dev/null -w '%{http_code}')"
 
-[ "$failures" == 0 ] && echo "All passed" || { echo "$failures failed"; exit 1; }
+[ "$failures" == 0 ] || { echo "$failures failed"; exit 1; }
+[ "${1:-}" == --quick ] || python3 edge/edge.py
+echo "All passed"

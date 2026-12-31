@@ -1,6 +1,5 @@
 -- Used by run.sh: a server with the certificate in files, that a WebSocket can stop.
-..@import("./../src/http.h.crl");
-..@import("./../src/websocket.h.crl");
+..@import("./../../include.h.crl");
 ..@import("strings");
 const io := @import("stdio");
 

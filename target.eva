@@ -1,6 +1,7 @@
 @target
 ' Specify the file who your entrypoint is in.
-main: "src/main.crl"
+main: "example/main.crl"
+
 
 ' The .lua file must contain the definitions—evaluated at compile
 ' time—that will be used to cross-compile the same codebase, by
@@ -18,7 +19,7 @@ constexpr: "core/constexpr.lua"
 '
 ' You can specify multiple targets to cross-compile the same codebase
 ' for different platforms in a single build.
-artifacts: [ { target: "x86_64-linux" outputs: [ "shared-object" ] } ]
+artifacts: [ "auto" ]
 
 @precompiler
 ' Carla ships with a built-in precompiler that handles the

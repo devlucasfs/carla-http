@@ -1,4 +1,4 @@
-..@import("./../../../tests/src/http.h.crl");
+..@import("./../../../include.h.crl");
 ..@import("strings");
 const io := @import("stdio");
 

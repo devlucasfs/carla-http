@@ -1,2 +1,3 @@
-local-packages/
 target/
+__pycache__/
+build/

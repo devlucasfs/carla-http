@@ -132,13 +132,13 @@ void buf_room = fn(byte* shelf, http_buf* b, int more) {
     let twice := B_CAP(b) * 2;
     let cap := room_size(if twice > need : twice else need);
     let bigger := room_take(shelf, cap);
-    if B_CAP(b) > 0 { mem_copy(bigger, B_AT(b), B_N(b)); room_give(shelf, B_AT(b), B_CAP(b)); }
+    if B_CAP(b) > 0 { mem_copy(bigger, B_AT(b), B_N(b) as ulong); room_give(shelf, B_AT(b), B_CAP(b)); }
     B_AT(b) = bigger; B_CAP(b) = cap;
 }
 void buf_put = fn(byte* shelf, http_buf* b, byte* from, int size) {
     buf_room(shelf, b, size);
     let to := B_AT(b) + B_N(b);
-    if size <= 32 { let i := 0; while i < size { to[i] = from[i]; i++; } } else { mem_copy(to, from, size); }
+    if size <= 32 { let i := 0; while i < size { to[i] = from[i]; i++; } } else { mem_copy(to, from, size as ulong); }
     B_N(b) = B_N(b) + size;
 }
 void buf_say = fn(byte* shelf, http_buf* b, c_strz text) { buf_put(shelf, b, text as byte*, text.size() as int); }
@@ -157,7 +157,7 @@ void buf_free = fn(byte* shelf, http_buf* b) { if B_CAP(b) > 0 { room_give(shelf
 void buf_cut = fn(byte* shelf, http_buf* b, int size) {
     let left := B_N(b) - size;
     if left <= 0 { B_N(b) = 0; if B_CAP(b) > 4096 { buf_free(shelf, b); } return; }
-    if size > 0 { mem_move(B_AT(b), B_AT(b) + size, left); }
+    if size > 0 { mem_move(B_AT(b), B_AT(b) + size, left as ulong); }
     B_N(b) = left;
 }
 c_strz buf_text = fn(byte* shelf, http_buf* b) { buf_room(shelf, b, 0); let at := B_AT(b); at[B_N(b)] = 0 as byte; at as c_strz }
@@ -440,7 +440,7 @@ constexpr(runa: os == Windows) {
         }
         let n := GetFinalPathNameByHandleW(folder, base, 32000 as uint32, 0 as uint32) as int;
         if n > 0 && n < 32000 {
-            mem_copy(name as byte*, base as byte*, n * 2);
+            mem_copy(name as byte*, base as byte*, .(n * 2) as ulong);
             if base[n - 1] != 92 { base[n] = 92 as uint16; name[n] = 92 as uint16; n++; }
             if disk_wide(path, name + n, 33000) > 0 {
                 i = n; while name[i] != 0 { if name[i] == 47 { name[i] = 92 as uint16; } i++; }
@@ -449,7 +449,7 @@ constexpr(runa: os == Windows) {
         }
         if file >= 0 {
             let m := GetFinalPathNameByHandleW(file, real, 32000 as uint32, 0 as uint32) as int; let fine := m > n && m < 32000;
-            if fine { fine = mem_same(real as byte*, base as byte*, n * 2); i = n; while i < m { if real[i] == 46 && real[i - 1] == 92 { fine = false; } i++; } }
+            if fine { fine = mem_same(real as byte*, base as byte*, .(n * 2) as ulong); i = n; while i < m { if real[i] == 46 && real[i - 1] == 92 { fine = false; } i++; } }
             if !fine { _ = NtClose(file); file = -1; }
         }
         dump(room);
@@ -1476,7 +1476,7 @@ using ws_room = |
 byte* http_take = fn(http_ctx* c, int size) { C_MEM(c).take(size as ulong) }
 c_strz http_copy = fn(http_ctx* c, byte* from, int size) {
     let to := http_take(c, size + 1);
-    mem_copy(to, from, size);
+    mem_copy(to, from, size as ulong);
     to[size] = 0 as byte;
     to as c_strz
 }
@@ -1767,7 +1767,7 @@ c_strz http_cookie = fn(http_ctx* c, c_strz name) {
 
 -- The `name` of `form-data; name="photo"; filename="a.png"`
 c_strz http_option = fn(http_ctx* c, string line, c_strz wanted) {
-    let at := line.data(); let size := line.size() as int; let i := mem_index(at, 59 as byte, size) as int;
+    let at := line.data(); let size := line.size() as int; let i := mem_index(at, 59 as byte, size as ulong) as int;
     while i < size {
         i++;
         while i < size && at[i] == 32 { i++; }
@@ -1804,20 +1804,20 @@ void http_read_form = fn(http_ctx* c) {
     if boundary == nil : return;
     let m_size := boundary.size() as int + 4;
     if m_size == 4 : return;
-    let m := http_take(c, m_size); mem_copy(m, "\r\n--" as byte*, 4); mem_copy(m + 4, boundary as byte*, m_size - 4);
+    let m := http_take(c, m_size); mem_copy(m, "\r\n--" as byte*, 4); mem_copy(m + 4, boundary as byte*, .(m_size - 4) as ulong);
 
-    let count := text_count(body, size, m, m_size) as int + 1;
+    let count := text_count(body, size as ulong, m, m_size as ulong) as int + 1;
     let fields := http_take(c, count * @sizeof(http_pair)) as http_pair*;
     let files := http_take(c, count * @sizeof(http_upload)) as http_upload*;
     let n := 0; let at := 0;
     -- the first one has no line before it
-    if size >= m_size - 2 && mem_same(body, m + 2, m_size - 2) { at = m_size - 2; } else { at = mem_find(body, size, m, m_size) as int + m_size; }
+    if size >= m_size - 2 && mem_same(body, m + 2, .(m_size - 2) as ulong) { at = m_size - 2; } else { at = mem_find(body, size as ulong, m, m_size as ulong) as int + m_size; }
     while at + 2 <= size && n < count {
         if body[at] == 45 && body[at + 1] == 45 : break;
         at += 2;                                                -- the end of the line of the boundary
-        let end := at + mem_find(body + at, size - at, m, m_size) as int;
+        let end := at + mem_find(body + at, .(size - at) as ulong, m, m_size as ulong) as int;
         if end == size : break;
-        let head := at - 2 + mem_find(body + at - 2, end - at + 2, "\r\n\r\n" as byte*, 4) as int;
+        let head := at - 2 + mem_find(body + at - 2, .(end - at + 2) as ulong, "\r\n\r\n" as byte*, 4) as int;
         if head < end {
             let lines := text_at(body + at, if head > at : .(head - at) as ulong else 0 as ulong)::split("\r\n"); let line := ""::view();
             let name := nil as c_strz; let filename := nil as c_strz; let type := "text/plain" as c_strz;
@@ -2051,7 +2051,7 @@ int http_write = fn(http_ctx* c, c_strz kind, byte* data, int size) {
 
 -- With "HTTP/1.1 200 OK" at the start it is the whole answer, and else only its body
 int http_raw = fn(http_ctx* c, byte* data, int size) {
-    let end := mem_find(data, size, "\r\n\r\n" as byte*, 4) as int;
+    let end := mem_find(data, size as ulong, "\r\n\r\n" as byte*, 4) as int;
     if size < 12 || end == size || C_PHASE(c) != PHASE_OPEN : return http_write(c, nil as c_strz, data, size);
     if !mem_same(data, "HTTP/1." as byte*, 7) : return http_write(c, nil as c_strz, data, size);
     let head := http_copy(c, data, end);
@@ -2137,7 +2137,7 @@ int http_event = fn(http_ctx* c, c_strz name, byte* data, int size) {
     if name != nil { if name[0] != 0 && http_is_clean(name as uint8*) { buf_say(shelf, out, "event: "); buf_say(shelf, out, name); buf_say(shelf, out, "\n"); } }
     let from := 0;
     while from <= size {
-        let end := from + mem_index(data + from, 10 as byte, size - from) as int; let last := end;
+        let end := from + mem_index(data + from, 10 as byte, .(size - from) as ulong) as int; let last := end;
         if last > from && data[last - 1] == 13 { last -= 1; }
         buf_say(shelf, out, "data: "); buf_put(shelf, out, data + from, last - from); buf_say(shelf, out, "\n");
         from = end + 1;
@@ -2342,7 +2342,7 @@ bool route_matches = fn(http_ctx* c, http_route* route) {
     if count > there || count < there && PT_KIND(.(wanted + .(count - 1))) != 2 : return false;
     while i < count {                                           -- first the texts: they cost nothing
         let a := wanted + i; let b := path + i;
-        if PT_KIND(a) == 0 { if PT_SIZE(a) != PT_SIZE(b) { return false; } if !mem_same(PT_TEXT(a), PT_TEXT(b), PT_SIZE(a)) { return false; } }
+        if PT_KIND(a) == 0 { if PT_SIZE(a) != PT_SIZE(b) { return false; } if !mem_same(PT_TEXT(a), PT_TEXT(b), PT_SIZE(a) as ulong) { return false; } }
         else if PT_KIND(a) == 1 && PT_SIZE(b) == 0 { return false; }
         i++;
     }
@@ -2958,7 +2958,7 @@ int h1_request = fn(http_seat* seat, http_conn* conn, byte* at, int size) {
         flows_event(seat, conn);
         return -1;
     }
-    let head := mem_find(at, size, "\r\n\r\n" as byte*, 4) as int + 4;
+    let head := mem_find(at, size as ulong, "\r\n\r\n" as byte*, 4) as int + 4;
     if head > HTTP_MAX_HEAD || head > size && size >= HTTP_MAX_HEAD { http_clean(c); C_CONN(c) = conn; return h1_refuse(seat, conn, c, 431); }
     if head > size { return 0; }
 
@@ -3028,7 +3028,7 @@ int h1_continue = fn(http_seat* seat, http_conn* conn, http_ctx* c) {
 -- 1, or the status of what is wrong with it.
 int h1_parse = fn(http_ctx* c, uint8* from, int size) {
     let to := http_take(c, size + 1) as uint8*; let letters := S_LETTERS(C_SERVER(c)); let i := 0;
-    mem_copy(to as byte*, from as byte*, size);
+    mem_copy(to as byte*, from as byte*, size as ulong);
 
     -- the method and the target
     while letters[to[i] as int] != 0 { i++; }
@@ -3166,7 +3166,7 @@ bool h1_more = fn(http_ctx* c) {
     if C_IN_FROM(c) == B_N(in) { C_IN_FROM(c) = 0; B_N(in) = 0; }
     if C_EXPECTS(c) { C_EXPECTS(c) = false; buf_say(C_SHELF(c), SE_OUT_AT(seat), "HTTP/1.1 100 Continue\r\n\r\n"); }
     if !h1_flush(seat, conn) { return false; }
-    if B_N(in) > 0 && C_IN_FROM(c) > 0 { let left := B_N(in) - C_IN_FROM(c); mem_move(B_AT(in), B_AT(in) + C_IN_FROM(c), left); B_N(in) = left; C_IN_FROM(c) = 0; }
+    if B_N(in) > 0 && C_IN_FROM(c) > 0 { let left := B_N(in) - C_IN_FROM(c); mem_move(B_AT(in), B_AT(in) + C_IN_FROM(c), left as ulong); B_N(in) = left; C_IN_FROM(c) = 0; }
     buf_room(C_SHELF(c), in, HTTP_ROOM);
     while true {
         let n := conn_fill(seat, conn, B_AT(in) + B_N(in), HTTP_ROOM);
@@ -3210,7 +3210,7 @@ int h1_read = fn(http_ctx* c, byte* to, int room) {
     n = B_N(in) - C_IN_FROM(c);
     if n > C_LEFT(c) { n = C_LEFT(c); }
     if n > room { n = room; }
-    mem_copy(to, B_AT(in) + C_IN_FROM(c), n);
+    mem_copy(to, B_AT(in) + C_IN_FROM(c), n as ulong);
     C_IN_FROM(c) = C_IN_FROM(c) + n; C_LEFT(c) = C_LEFT(c) - n;
     if C_LEFT(c) == 0 {
         if C_KIND(c) == BODY_SIZED { C_KIND(c) = BODY_NONE; }
@@ -3340,7 +3340,7 @@ void ws_join = fn(ws_room* room, ws_link* link) {
     while slot < WR_COUNT(room) { if WR_LIST(room)[slot] == nil { break; } slot++; }
     if slot == WR_CAP(room) {
         let bigger := alloc(.(WR_CAP(room) * 16 + 512) as ulong) as ws_link**;
-        if WR_CAP(room) > 0 { mem_copy(bigger as byte*, WR_LIST(room) as byte*, WR_CAP(room) * 8); dump(WR_LIST(room) as byte*); }
+        if WR_CAP(room) > 0 { mem_copy(bigger as byte*, WR_LIST(room) as byte*, .(WR_CAP(room) * 8) as ulong); dump(WR_LIST(room) as byte*); }
         WR_LIST(room) = bigger; WR_CAP(room) = WR_CAP(room) * 2 + 64;
     }
     if slot == WR_COUNT(room) { WR_COUNT(room) = slot + 1; }
@@ -3461,7 +3461,7 @@ uint32 sha1_turn = fn(uint32 value, uint32 by) { .(value << by) | .(value >> .(3
 -- For the handshake, that has less than 120 bytes: two blocks
 void sha1_short = fn(byte* text, int size, byte* to) {
     let block := .[uint32; 80] { :: }; let w := &block as uint32*; let room := .[byte; 128] { :: }; let all := &room as byte*;
-    mem_fill(all, 0 as byte, 128); mem_copy(all, text, size);
+    mem_fill(all, 0 as byte, 128); mem_copy(all, text, size as ulong);
     all[size] = -128 as byte;
     let blocks := if size > 55 : 2 else 1;
     all[blocks * 64 - 2] = .(size * 8 / 256) as byte; all[blocks * 64 - 1] = .(size * 8 & 255) as byte;
@@ -3510,8 +3510,8 @@ ws_link* ws_new = fn(http_ctx* c, http_route* route, http_conn* conn, http_flow*
     i = 0;
     while i < count {
         let one := C_HEADERS(c) + i; let mine := list + i;
-        mem_copy(at, P_NAME(one) as byte*, P_LENGTH(one) + 1); P_NAME(mine) = at as c_strz; at = at + P_LENGTH(one) + 1;
-        mem_copy(at, P_TEXT(one) as byte*, P_SIZE(one) + 1); P_TEXT(mine) = at as c_strz; at = at + P_SIZE(one) + 1;
+        mem_copy(at, P_NAME(one) as byte*, .(P_LENGTH(one) + 1) as ulong); P_NAME(mine) = at as c_strz; at = at + P_LENGTH(one) + 1;
+        mem_copy(at, P_TEXT(one) as byte*, .(P_SIZE(one) + 1) as ulong); P_TEXT(mine) = at as c_strz; at = at + P_SIZE(one) + 1;
         P_LENGTH(mine) = P_LENGTH(one); P_SIZE(mine) = P_SIZE(one);
         i++;
     }
@@ -3907,7 +3907,7 @@ void flow_put = fn(http_flow* f, byte* data, int size) {
             F_LAST(f) = new; last = new; room = cap - BLOCK_HEAD;
         }
         if room > size - done { room = size - done; }
-        mem_copy(K_AT(last) + K_N(last), data + done, room);
+        mem_copy(K_AT(last) + K_N(last), data + done, room as ulong);
         K_N(last) = K_N(last) + room; F_WROTE(f) = F_WROTE(f) + room; F_WAITING(f) = F_WAITING(f) + room;
         done += room;
     }
@@ -3947,11 +3947,11 @@ int flow_text = fn(http_flow* f, byte* from, int size) {
     let shelf := CN_SHELF(F_CONN(f)); let at := F_HEAD_N(f);
     if at + size + 1 > F_HEAD_CAP(f) {
         let cap := room_size(.(at + size + 1) * 2); let bigger := room_take(shelf, cap);
-        if F_HEAD_CAP(f) > 0 { mem_copy(bigger, F_HEAD(f), at); room_give(shelf, F_HEAD(f), F_HEAD_CAP(f)); }
+        if F_HEAD_CAP(f) > 0 { mem_copy(bigger, F_HEAD(f), at as ulong); room_give(shelf, F_HEAD(f), F_HEAD_CAP(f)); }
         F_HEAD(f) = bigger; F_HEAD_CAP(f) = cap;
     }
     let to := F_HEAD(f) + at;
-    if from != nil { mem_copy(to, from, size); }
+    if from != nil { mem_copy(to, from, size as ulong); }
     to[size] = 0 as byte;
     F_HEAD_N(f) = at + size + 1;
     at
@@ -4009,7 +4009,7 @@ bool flow_pair = fn(http_flow* f, int name, int length, int text, int size) {
     let shelf := CN_SHELF(F_CONN(f));
     if F_COUNT(f) == F_LIST_CAP(f) {
         let cap := if F_LIST_CAP(f) == 0 : 16 else 128; let bigger := room_take(shelf, cap * 32);
-        if F_LIST_CAP(f) > 0 { mem_copy(bigger, F_LIST(f) as byte*, F_COUNT(f) * 32); room_give(shelf, F_LIST(f) as byte*, F_LIST_CAP(f) * 32); }
+        if F_LIST_CAP(f) > 0 { mem_copy(bigger, F_LIST(f) as byte*, .(F_COUNT(f) * 32) as ulong); room_give(shelf, F_LIST(f) as byte*, F_LIST_CAP(f) * 32); }
         F_LIST(f) = bigger as http_pair*; F_LIST_CAP(f) = cap;
     }
     let one := F_LIST(f) + F_COUNT(f);
@@ -4049,7 +4049,7 @@ void flow_request = fn(http_ctx* c, http_flow* f) {
     if path[i] == 63 { query = .(path as byte* + i + 1) as c_strz; path = http_copy(c, path as byte*, i); }
     C_REQ_AT(c).* = http_req { "", 0 as ulong, F_METHOD(f), path, query, if is_quic(conn) : "HTTP/3" else "HTTP/2", c as generic_ptr };
     C_METHOD(c) = http_method(F_METHOD(f)); C_ONLY_HEAD(c) = C_METHOD(c) == HEAD;
-    if F_COUNT(f) > 0 { mem_copy(C_HEADERS(c) as byte*, list as byte*, F_COUNT(f) * 32); }
+    if F_COUNT(f) > 0 { mem_copy(C_HEADERS(c) as byte*, list as byte*, .(F_COUNT(f) * 32) as ulong); }
     C_HEADERS_N(c) = F_COUNT(f);
 }
 
@@ -4097,7 +4097,7 @@ int flow_read = fn(http_ctx* c, byte* to, int room) {
         n = B_N(in) - F_TAKEN(f);
         if n > 0 {
             if n > room { n = room; }
-            mem_copy(to, B_AT(in) + F_TAKEN(f), n);
+            mem_copy(to, B_AT(in) + F_TAKEN(f), n as ulong);
             F_TAKEN(f) = F_TAKEN(f) + n;
             if F_TAKEN(f) == B_N(in) { F_TAKEN(f) = 0; B_N(in) = 0; }
             let before := F_CREDIT(f) - F_LIMIT(f);
@@ -4624,8 +4624,8 @@ int hpack_read = fn(http_conn* conn, http_flow* f, uint8* at, int size) {
             while M_TABLE_COUNT(m) > 0 && M_TABLE_SIZE(m) + total + 32 > M_TABLE_MAX(m) { hpack_forget(conn); }
             if total + 32 <= M_TABLE_MAX(m) {
                 let place := .(M_TABLE_FIRST(m) + 127) % 128; let one := M_TABLE_LIST(m) + place; let own := room_take(CN_SHELF(conn), room_size(total + 2));
-                mem_copy(own, .(if name < HTTP_NEAR : F_HEAD(f) as int + name else name) as byte*, length + 1);
-                mem_copy(own + length + 1, .(if text < HTTP_NEAR : F_HEAD(f) as int + text else text) as byte*, text_n + 1);
+                mem_copy(own, .(if name < HTTP_NEAR : F_HEAD(f) as int + name else name) as byte*, .(length + 1) as ulong);
+                mem_copy(own + length + 1, .(if text < HTTP_NEAR : F_HEAD(f) as int + text else text) as byte*, .(text_n + 1) as ulong);
                 P_NAME(one) = own as c_strz; P_LENGTH(one) = length; P_TEXT(one) = .(own + length + 1) as c_strz; P_SIZE(one) = text_n;
                 M_TABLE_FIRST(m) = place; M_TABLE_COUNT(m) = M_TABLE_COUNT(m) + 1; M_TABLE_SIZE(m) = M_TABLE_SIZE(m) + total + 32;
             }
@@ -4708,7 +4708,7 @@ int tls_choose = fn(generic_ptr ssl, uint8** out, uint8* out_size, uint8* list, 
         let length := names[n] as int; let i := 0;
         while i < size as int {
             let there := list[i] as int;
-            if there == length && i + 1 + there <= size as int && mem_same(.(list + i + 1) as byte*, .(names + n + 1) as byte*, length) { out.* = list + i + 1; out_size.* = there as uint8; return 0; }
+            if there == length && i + 1 + there <= size as int && mem_same(.(list + i + 1) as byte*, .(names + n + 1) as byte*, length as ulong) { out.* = list + i + 1; out_size.* = there as uint8; return 0; }
             i += there + 1;
         }
         n += length + 1;
@@ -4869,15 +4869,15 @@ quic_space* quic_part = fn(http_quic* q, int k) { Q_SPACES(q) + k }
 void quic_expand = fn(byte* secret, int size, c_strz label, byte* to, int to_size) {
     let info := .[uint8; 64] { :: }; let at := &info as uint8*; let n := label.size() as int; let out := .[byte; 64] { :: }; let out_n := 64 as uint32;
     at[0] = 0 as uint8; at[1] = to_size as uint8; at[2] = .(n + 6) as uint8;
-    mem_copy(.(at + 3) as byte*, "tls13 " as byte*, 6); mem_copy(.(at + 9) as byte*, label as byte*, n);
+    mem_copy(.(at + 3) as byte*, "tls13 " as byte*, 6); mem_copy(.(at + 9) as byte*, label as byte*, n as ulong);
     at[9 + n] = 0 as uint8; at[10 + n] = 1 as uint8;
     _ = HMAC(if size == 48 : EVP_sha384() else EVP_sha256(), secret, size as int32, at as byte*, .(11 + n) as ulong, &out as byte*, &out_n);
-    mem_copy(to, &out as byte*, to_size);
+    mem_copy(to, &out as byte*, to_size as ulong);
 }
 quic_key* quic_key_new = fn(byte* secret, int size, bool seals, quic_key* old) {
     let k := alloc(256 as ulong) as quic_key*; let key := .[byte; 32] { :: }; let hp := .[byte; 32] { :: }; let big := size == 48; let n := if big : 32 else 16;
     QK_IV(k) = .(k as byte* + 64) as uint8*; QK_SECRET(k) = k as byte* + 80; QK_SIZE(k) = size;
-    mem_copy(QK_SECRET(k), secret, size);
+    mem_copy(QK_SECRET(k), secret, size as ulong);
     quic_expand(secret, size, "quic key", &key as byte*, n); quic_expand(secret, size, "quic iv", QK_IV(k) as byte*, 12);
     QK_SEAL(k) = EVP_CIPHER_CTX_new();
     _ = EVP_CipherInit_ex(QK_SEAL(k), if big : EVP_aes_256_gcm() else EVP_aes_128_gcm(), nil, &key as byte*, nil as uint8*, if seals : 1 as int32 else 0 as int32);
@@ -5036,7 +5036,7 @@ int quic_tls_send = fn(generic_ptr ssl, byte* data, ulong size, ulong* used, htt
         let n := size as int - done; let block := room_take(shelf, 4096) as http_block*;
         if n > 4096 - BLOCK_HEAD { n = 4096 - BLOCK_HEAD; }
         K_NEXT(block) = nil; K_AT(block) = block as byte* + BLOCK_HEAD; K_CAP(block) = 4096; K_N(block) = n; K_SENT(block) = 0; K_ACKED(block) = 0; K_OFFSET(block) = QS_OUT_N(part);
-        mem_copy(K_AT(block), data + done, n);
+        mem_copy(K_AT(block), data + done, n as ulong);
         if QS_OUT(part) == nil { QS_OUT(part) = block; } else { let last := QS_OUT_LAST(part); K_NEXT(last) = block as generic_ptr; }
         QS_OUT_LAST(part) = block; QS_OUT_N(part) = QS_OUT_N(part) + n; done += n;
     }
@@ -5064,7 +5064,7 @@ int quic_tls_params = fn(generic_ptr ssl, uint8* at, ulong length, http_quic* q)
         if which == 10 { if value > 20 { Q_FAIL(q) = 8; return 0; } Q_ACK_SCALE(q) = value; }
         if which == 11 { if value > 16383 { Q_FAIL(q) = 8; return 0; } Q_ACK_LATE(q) = value * 1000; }
         if which == 14 { if value < 2 { Q_FAIL(q) = 8; return 0; } Q_NAMES_MOST(q) = if value > 4 : 4 else value; }
-        if which == 15 { named = n == Q_CALL_N(q); if named && n > 0 { named = mem_same(.(at + i) as byte*, Q_CALL(q) as byte*, n); } }
+        if which == 15 { named = n == Q_CALL_N(q); if named && n > 0 { named = mem_same(.(at + i) as byte*, Q_CALL(q) as byte*, n as ulong); } }
         if which == 0 || which == 2 || which == 13 || which == 16 { Q_FAIL(q) = 8; return 0; }          -- these are only of a server
         i += n;
     }
@@ -5105,7 +5105,7 @@ http_conn* quic_new = fn(http_core* server, http_loop* loop, uint8* called, int 
     Q_CONN(q) = conn; Q_PARAMS(q) = extra; Q_SPACES(q) = .(extra + 256) as quic_space*; Q_PEER(q) = .(extra + 1200) as uint8*; Q_CALL(q) = .(extra + 1232) as uint8*; Q_NAMES(q) = .(extra + 1264) as uint64*; Q_CALLS(q) = .(extra + 1328) as uint8*;
     while k < 3 { let part := quic_part(q, k); QS_RANGES(part) = .(extra + 1456 + k * 512) as int*; QS_KNOWN(part) = -1; k++; }
     k = 0; while k < 4 { let one := .(Q_CALLS(q) + k * 32) as int*; one[0] = -1; k++; }
-    mem_copy(Q_PEER(q) as byte*, peer, peer_n); Q_PEER_N(q) = peer_n; mem_copy(Q_CALL(q) as byte*, calls as byte*, calls_n); Q_CALL_N(q) = calls_n;
+    mem_copy(Q_PEER(q) as byte*, peer, peer_n as ulong); Q_PEER_N(q) = peer_n; mem_copy(Q_CALL(q) as byte*, calls as byte*, calls_n as ulong); Q_CALL_N(q) = calls_n;
     Q_WINDOW(q) = 14720; Q_BORDER(q) = 1 << 40; Q_RTT(q) = 333000; Q_RTT_VAR(q) = 166000; Q_SIZE(q) = QUIC_LEAST; Q_MOST(q) = 65527; Q_ACK_SCALE(q) = 3; Q_ACK_LATE(q) = 25000;
     Q_MAX_DATA(q) = 16777216; Q_STREAMS(q) = QUIC_STREAMS; Q_STREAMS_TOLD(q) = QUIC_STREAMS; Q_NEXT_ONE(q) = 2; Q_NAMES_MOST(q) = 2; Q_FIRST_NAME(q) = name_read(called);
     CN_DEADLINE(conn) = S_NOW(server) + HTTP_PATIENCE;
@@ -5120,7 +5120,7 @@ http_conn* quic_new = fn(http_core* server, http_loop* loop, uint8* called, int 
 
     -- how much this side accepts: 30 s of silence, 16 MB, 1 MB in each stream, 256 of two directions and 100 of one
     let p := extra as uint8*; let i := 2;
-    p[0] = 0 as uint8; p[1] = called_n as uint8; mem_copy(.(p + 2) as byte*, called as byte*, called_n); i += called_n;
+    p[0] = 0 as uint8; p[1] = called_n as uint8; mem_copy(.(p + 2) as byte*, called as byte*, called_n as ulong); i += called_n;
     @for |which, value| in (|1, 30000|, |4, 16777216|, |5, 1048576|, |6, 1048576|, |7, 1048576|, |8, 256|, |9, 100|, |14, 4|) {
         p[i] = $which as uint8; p[i + 1] = var_size($value) as uint8; i += 2; i += var_write(p + i, $value);
     }
@@ -5245,7 +5245,7 @@ void quic_packet = fn(http_loop* loop, uint8* at, int size, byte* peer, int peer
 void quic_forward = fn(http_loop* loop, uint8* at, int size, byte* peer, int peer_n) {
     if size > 3900 { return; }
     let one := room_take(S_SHELF(L_SERVER(loop)), 4096) as http_block*;
-    K_AT(one) = one as byte* + 128; K_N(one) = size; K_SENT(one) = peer_n; mem_copy(one as byte* + 64, peer, peer_n); mem_copy(K_AT(one), at as byte*, size);
+    K_AT(one) = one as byte* + 128; K_N(one) = size; K_SENT(one) = peer_n; mem_copy(one as byte* + 64, peer, peer_n as ulong); mem_copy(K_AT(one), at as byte*, size as ulong);
     L_ARM(loop).lock(); K_NEXT(one) = L_INBOX(loop); L_INBOX(loop) = one as generic_ptr; L_ARM(loop).unlock();
     ev_wake(L_WAKE(loop));
 }
@@ -5253,7 +5253,7 @@ void quic_forward = fn(http_loop* loop, uint8* at, int size, byte* peer, int pee
 void quic_versions = fn(http_loop* loop, uint8* called, int called_n, uint8* calls, int calls_n, byte* peer, int peer_n) {
     let all := .[uint8; 600] { :: }; let to := &all as uint8*; let n := 7 + called_n + calls_n;
     to[0] = 192 as uint8; to[1] = 0 as uint8; to[2] = 0 as uint8; to[3] = 0 as uint8; to[4] = 0 as uint8; to[5] = calls_n as uint8;
-    mem_copy(.(to + 6) as byte*, calls as byte*, calls_n); to[6 + calls_n] = called_n as uint8; mem_copy(.(to + 7 + calls_n) as byte*, called as byte*, called_n);
+    mem_copy(.(to + 6) as byte*, calls as byte*, calls_n as ulong); to[6 + calls_n] = called_n as uint8; mem_copy(.(to + 7 + calls_n) as byte*, called as byte*, called_n as ulong);
     to[n] = 0 as uint8; to[n + 1] = 0 as uint8; to[n + 2] = 0 as uint8; to[n + 3] = 1 as uint8;
     quic_write(loop, to as byte*, n + 4, n + 4, peer, peer_n);
 }
@@ -5286,10 +5286,10 @@ void quic_unpack = fn(http_quic* q, int kind, uint8* at, int place, int end, int
     CN_PINGED(conn) = false;
     if Q_OPEN(q) { CN_DEADLINE(conn) = S_NOW(CN_SERVER(conn)) + HTTP_PATIENCE; }
     if kind == 1 && QS_READ(quic_part(q, 0)) != nil { quic_part_end(q, 0); Q_RIGHT(q) = true; }
-    if kind == 2 && newest && .(peer_n != Q_PEER_N(q) || !mem_same(peer, Q_PEER(q) as byte*, peer_n)) {
+    if kind == 2 && newest && .(peer_n != Q_PEER_N(q) || !mem_same(peer, Q_PEER(q) as byte*, peer_n as ulong)) {
         -- it comes from another place: until it answers from there, it doesn't get much
         let check := 0 as uint64;
-        mem_copy(Q_PEER(q) as byte*, peer, peer_n); Q_PEER_N(q) = peer_n; Q_RIGHT(q) = false; Q_CAME(q) = whole; Q_WENT(q) = 0; Q_SIZE(q) = QUIC_LEAST;
+        mem_copy(Q_PEER(q) as byte*, peer, peer_n as ulong); Q_PEER_N(q) = peer_n; Q_RIGHT(q) = false; Q_CAME(q) = whole; Q_WENT(q) = 0; Q_SIZE(q) = QUIC_LEAST;
         _ = sys_random(.(&check) as byte*, 8); Q_CHECK(q) = check;
         quic_say(q, NOTE_CHECK, 0, check as int);
     }
@@ -5328,7 +5328,7 @@ bool quic_number = fn(quic_space* part, int number) {
 -- `next` is how much came in order, and the answer is how much of `data` starts exactly there.
 void pieces_keep = fn(byte* shelf, generic_ptr* list, int offset, uint8* data, int size) {
     let cap := room_size(size + BLOCK_HEAD); let one := room_take(shelf, cap) as http_block*; let place := list; let before := nil as http_block*; let other := list.* as http_block*;
-    K_AT(one) = one as byte* + BLOCK_HEAD; K_CAP(one) = cap; K_N(one) = size; K_OFFSET(one) = offset; mem_copy(K_AT(one), data as byte*, size);
+    K_AT(one) = one as byte* + BLOCK_HEAD; K_CAP(one) = cap; K_N(one) = size; K_OFFSET(one) = offset; mem_copy(K_AT(one), data as byte*, size as ulong);
     while other != nil { if K_OFFSET(other) >= offset { break; } before = other; other = K_NEXT(other) as http_block*; }
     if other != nil { if K_OFFSET(other) == offset && K_N(other) >= size { room_give(shelf, one as byte*, cap); return; } }
     K_NEXT(one) = other as generic_ptr;
@@ -5398,8 +5398,8 @@ int quic_called = fn(http_quic* q, uint8* at, int size, int from) {
     if number == Q_CALL_ID(q) { return i + n + 16; }
     if number < before || free < 0 { quic_say(q, NOTE_RETIRE, number, 0); return i + n + 16; }
     let place := list + free * 32; let one := place as int*;
-    one[0] = number; place[8] = n as uint8; mem_copy(.(place + 9) as byte*, .(at + i) as byte*, n);
-    if Q_CALL_ID(q) < before { quic_say(q, NOTE_RETIRE, Q_CALL_ID(q), 0); mem_copy(Q_CALL(q) as byte*, .(place + 9) as byte*, n); Q_CALL_N(q) = n; Q_CALL_ID(q) = number; one[0] = -1; }
+    one[0] = number; place[8] = n as uint8; mem_copy(.(place + 9) as byte*, .(at + i) as byte*, n as ulong);
+    if Q_CALL_ID(q) < before { quic_say(q, NOTE_RETIRE, Q_CALL_ID(q), 0); mem_copy(Q_CALL(q) as byte*, .(place + 9) as byte*, n as ulong); Q_CALL_N(q) = n; Q_CALL_ID(q) = number; one[0] = -1; }
     i + n + 16
 }
 -- The client doesn't use this name of this side anymore, and gets another one
@@ -5608,7 +5608,7 @@ void quic_pump = fn(http_conn* conn) {
         -- one bigger packet, that has nothing to lose
         let size := QUIC_MOST; let part := quic_part(q, 2); let at := all as uint8*;
         Q_PING(q) = true;
-        let head := quic_head(q, 2, at); at[head] = 1 as uint8; mem_fill(.(at + head + 1) as byte*, 0 as byte, size - head - 17);
+        let head := quic_head(q, 2, at); at[head] = 1 as uint8; mem_fill(.(at + head + 1) as byte*, 0 as byte, .(size - head - 17) as ulong);
         quic_wrap(q, 2, at, head, size, nil as quic_note*, true, true, now);
         quic_write(loop, all, size, size, Q_PEER(q) as byte*, Q_PEER_N(q));
     }
@@ -5620,10 +5620,10 @@ void quic_pump = fn(http_conn* conn) {
 int quic_head = fn(http_quic* q, int kind, uint8* to) {
     let part := quic_part(q, kind); let n := Q_CALL_N(q); let number := QS_COUNT(part); let i := 0;
     if kind == 2 {
-        to[0] = .(67 + Q_PHASE(q) * 4) as uint8; mem_copy(.(to + 1) as byte*, Q_CALL(q) as byte*, n); i = 1 + n;
+        to[0] = .(67 + Q_PHASE(q) * 4) as uint8; mem_copy(.(to + 1) as byte*, Q_CALL(q) as byte*, n as ulong); i = 1 + n;
     } else {
         to[0] = .(if kind == 0 : 0xC3 else 0xE3) as uint8; to[1] = 0 as uint8; to[2] = 0 as uint8; to[3] = 0 as uint8; to[4] = 1 as uint8; to[5] = n as uint8;
-        mem_copy(.(to + 6) as byte*, Q_CALL(q) as byte*, n); i = 6 + n; to[i] = 8 as uint8; let own := .(to + i + 1) as uint64*; own[0] = Q_NAME(q); i += 9;
+        mem_copy(.(to + 6) as byte*, Q_CALL(q) as byte*, n as ulong); i = 6 + n; to[i] = 8 as uint8; let own := .(to + i + 1) as uint64*; own[0] = Q_NAME(q); i += 9;
         if kind == 0 { to[i] = 0 as uint8; i++; }
         i += 2;                                                 -- the size, that nobody knows yet
     }
@@ -5668,8 +5668,8 @@ int quic_build = fn(http_quic* q, uint8* to, int room, int now) {
         if n == head { kind++; continue; }
         -- the first packets are big, so that an address that isn't of who asked doesn't get more than was sent
         let last := kind == 2 || kind == 1 || QS_WRITE(quic_part(q, 1)) == nil;
-        if kind == 0 && asks && last && i + n + 16 < QUIC_LEAST { mem_fill(.(at + n) as byte*, 0 as byte, QUIC_LEAST - 16 - i - n); n = QUIC_LEAST - 16 - i; }
-        if kind == 1 && i > 0 && i + n + 16 < QUIC_LEAST { mem_fill(.(at + n) as byte*, 0 as byte, QUIC_LEAST - 16 - i - n); n = QUIC_LEAST - 16 - i; }
+        if kind == 0 && asks && last && i + n + 16 < QUIC_LEAST { mem_fill(.(at + n) as byte*, 0 as byte, .(QUIC_LEAST - 16 - i - n) as ulong); n = QUIC_LEAST - 16 - i; }
+        if kind == 1 && i > 0 && i + n + 16 < QUIC_LEAST { mem_fill(.(at + n) as byte*, 0 as byte, .(QUIC_LEAST - 16 - i - n) as ulong); n = QUIC_LEAST - 16 - i; }
         while n < head + 4 { at[n] = 0 as uint8; n++; }
         quic_wrap(q, kind, at, head, n + 16, notes, asks, false, now);
         i += n + 16;
@@ -5693,7 +5693,7 @@ int quic_crypto_write = fn(http_quic* q, quic_space* part, int kind, uint8* at, 
     while again != nil {
         let after := N_NEXT(again) as quic_note*; let size := N_N(again) % 65536; let start := N_N(again) / 65536; let one := N_BLOCK(again);
         if N_KIND(again) != NOTE_CRYPTO || N_FROM(again) != kind || n + size + 12 > limit { before = again; again = after; continue; }
-        at[n] = 6 as uint8; n++; n += var_write(at + n, K_OFFSET(one) + start); n += var_write(at + n, size); mem_copy(.(at + n) as byte*, K_AT(one) + start, size); n += size;
+        at[n] = 6 as uint8; n++; n += var_write(at + n, K_OFFSET(one) + start); n += var_write(at + n, size); mem_copy(.(at + n) as byte*, K_AT(one) + start, size as ulong); n += size;
         if before == nil { Q_AGAIN(q) = after; } else { N_NEXT(before) = after as generic_ptr; }
         N_NEXT(again) = notes.* as generic_ptr; notes.* = again; again = after;
     }
@@ -5702,7 +5702,7 @@ int quic_crypto_write = fn(http_quic* q, quic_space* part, int kind, uint8* at, 
         if size > limit - n - 12 { size = limit - n - 12; }
         if size > 0 {
             let note := note_take(q); let start := K_SENT(block);
-            at[n] = 6 as uint8; n++; n += var_write(at + n, K_OFFSET(block) + start); n += var_write(at + n, size); mem_copy(.(at + n) as byte*, K_AT(block) + start, size); n += size;
+            at[n] = 6 as uint8; n++; n += var_write(at + n, K_OFFSET(block) + start); n += var_write(at + n, size); mem_copy(.(at + n) as byte*, K_AT(block) + start, size as ulong); n += size;
             N_KIND(note) = NOTE_CRYPTO; N_FROM(note) = kind; N_N(note) = start * 65536 + size; N_BLOCK(note) = block; N_FLOW(note) = nil as http_flow*; N_NEXT(note) = notes.* as generic_ptr; notes.* = note;
             K_SENT(block) = start + size;
         }
@@ -5716,7 +5716,7 @@ int quic_piece = fn(uint8* at, int from, int id, int offset, byte* data, int siz
     at[n] = .(10 + if offset > 0 : 4 else 0) as uint8 | .(if last : 1 else 0) as uint8; n++;
     n += var_write(at + n, id); if offset > 0 { n += var_write(at + n, offset); } n += var_write(at + n, size);
     let to := .(at + n) as byte*;
-    if size <= 32 { let k := 0; while k < size { to[k] = data[k]; k++; } } else { mem_copy(to, data, size); }
+    if size <= 32 { let k := 0; while k < size { to[k] = data[k]; k++; } } else { mem_copy(to, data, size as ulong); }
     n + size
 }
 int quic_data_write = fn(http_quic* q, uint8* at, int from, int limit, quic_note** notes) {
@@ -5794,7 +5794,7 @@ void quic_close = fn(http_quic* q, int code, bool app) {
     at[n] = .(if own : 0x1D else 0x1C) as uint8; n++; n += var_write(at + n, if app && !own : 12 else code);
     if !own { at[n] = 0 as uint8; n++; }
     at[n] = 0 as uint8; n++;
-    if kind == 0 { mem_fill(.(at + n) as byte*, 0 as byte, 1184 - n); n = 1184; }
+    if kind == 0 { mem_fill(.(at + n) as byte*, 0 as byte, .(1184 - n) as ulong); n = 1184; }
     while n < head + 4 { at[n] = 0 as uint8; n++; }
     quic_wrap(q, kind, at, head, n + 16, nil as quic_note*, false, false, 0);
     quic_write(CN_LOOP(conn), at as byte*, n + 16, n + 16, Q_PEER(q) as byte*, Q_PEER_N(q));
@@ -6181,7 +6181,7 @@ int http_add = fn(http_core* server, int method, c_strz path, fn_ref* services, 
     let route := alloc(@sizeof(http_route) as ulong) as http_route*; let copy := path.copy();
     R_METHOD(route) = method; R_PATH(route) = copy.as_cstr(); R_PARTS(route) = list; R_PARTS_N(route) = n; R_EXACT(route) = names == 0;
     R_LIST(route) = alloc(.(count * 8 + 8) as ulong) as fn_ref*; R_COUNT(route) = count; R_KIND(route) = kind; R_FAST(route) = fast; R_EXTRA(route) = extra; R_ROOM(route) = room;
-    if count > 0 { mem_copy(R_LIST(route) as byte*, services as byte*, count * 8); }
+    if count > 0 { mem_copy(R_LIST(route) as byte*, services as byte*, .(count * 8) as ulong); }
 
     S_LOCK(server).lock();
     let old := S_TABLE(server); let new := alloc(@sizeof(http_table) as ulong) as http_table*; let done := false; i = 0; n = 0;
